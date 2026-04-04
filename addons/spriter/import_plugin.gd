@@ -106,6 +106,8 @@ func _import(source_file: String, save_path: String, options: Dictionary, platfo
 		var first_key: String = frame_keys[from_idx]
 		var duration_ms: float = frames[first_key]["duration"]
 		if duration_ms <= 0.0:
+			# Fallback to 10 FPS — prevents division-by-zero; malformed frame duration in source data
+			push_warning("Spriter Importer: Frame has duration_ms <= 0 in %s, defaulting to 100ms (10 FPS)" % source_file)
 			duration_ms = 100.0
 		var fps := 1000.0 / duration_ms
 
