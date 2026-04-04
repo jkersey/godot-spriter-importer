@@ -39,39 +39,54 @@ func _get_option_visibility(path: String, option_name: StringName, options: Dict
 
 
 func _import(source_file: String, save_path: String, options: Dictionary, platform_variants: Array[String], gen_files: Array[String]) -> Error:
-	var json_text := FileAccess.get_file_as_string(source_file)
-	if json_text.is_empty():
-		printerr("Spriter: could not read ", source_file)
-		return FAILED
+	# Guard: file readable
+	var file := FileAccess.open(source_file, FileAccess.READ)
+	if file == null:
+		push_error("Spriter Importer: Cannot open file: %s" % source_file)
+		return ERR_FILE_CANT_OPEN
 
+	var json_text := file.get_as_text()
+	file.close()
+
+	# Guard: valid JSON
 	var json := JSON.new()
 	var parse_error := json.parse(json_text)
 	if parse_error != OK:
-		printerr("Spriter: JSON parse error in ", source_file, ": ", json.get_error_message())
-		return FAILED
+		push_error("Spriter Importer: Invalid JSON in %s — line %d: %s" % [
+			source_file, json.get_error_line(), json.get_error_message()
+		])
+		return ERR_PARSE_ERROR
 
 	var data: Dictionary = json.get_data()
-	if not data.has("frames") or not data.has("meta"):
-		printerr("Spriter: missing 'frames' or 'meta' key in ", source_file)
-		return FAILED
+
+	# Guard: required top-level keys present
+	for key in ["frames", "meta"]:
+		if not data.has(key):
+			push_error("Spriter Importer: Missing required key '%s' in %s" % [key, source_file])
+			return ERR_PARSE_ERROR
 
 	var frames: Dictionary = data["frames"]
 	var meta: Dictionary = data["meta"]
 
 	if not meta.has("frameTags") or not meta.has("image"):
-		printerr("Spriter: missing 'frameTags' or 'image' in meta of ", source_file)
-		return FAILED
+		push_error("Spriter Importer: Missing 'frameTags' or 'image' in meta of %s" % source_file)
+		return ERR_PARSE_ERROR
 
 	var frame_tags: Array = meta["frameTags"]
+
+	# Guard: PNG exists on disk
+	var png_path := source_file.get_base_dir().path_join(meta["image"])
+	if not FileAccess.file_exists(png_path):
+		push_error("Spriter Importer: PNG not found: %s" % png_path)
+		return ERR_FILE_NOT_FOUND
 
 	# load() depends on the PNG having been imported first. On a fresh project import,
 	# Godot may process .jssn before the paired .png is ready, causing load() to return
 	# null. If that happens, re-importing the .jssn file manually will resolve it.
-	var png_path := source_file.get_base_dir().path_join(meta["image"])
 	var texture := load(png_path) as Texture2D
 	if texture == null:
-		printerr("Spriter: could not load texture ", png_path)
-		return FAILED
+		push_error("Spriter Importer: Could not load texture %s" % png_path)
+		return ERR_FILE_CANT_READ
 
 	var sprite_frames := SpriteFrames.new()
 	sprite_frames.remove_animation("default")
@@ -90,6 +105,8 @@ func _import(source_file: String, save_path: String, options: Dictionary, platfo
 		# duration across all frames in an animation, so sampling the first is sufficient.
 		var first_key: String = frame_keys[from_idx]
 		var duration_ms: float = frames[first_key]["duration"]
+		if duration_ms <= 0.0:
+			duration_ms = 100.0
 		var fps := 1000.0 / duration_ms
 
 		sprite_frames.add_animation(anim_name)
